@@ -1,0 +1,54 @@
+name: Terraform — SCloud terraform-project
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Type apply to deploy to the existing SCloud UHost"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Validate and plan
+    runs-on: ubuntu-latest
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_VAR_ssh_private_key: ${{ secrets.UHOST_SSH_PRIVATE_KEY }}
+      UCLOUD_PUBLIC_KEY: ${{ secrets.SCLOUD_PUBLIC_KEY }}
+      UCLOUD_PRIVATE_KEY: ${{ secrets.SCLOUD_PRIVATE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.5"
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false
+      - run: terraform validate
+      - run: terraform plan -input=false -lock=false
+
+  apply:
+    name: Deploy /terraform-project
+    if: github.event_name == 'workflow_dispatch' && inputs.apply == 'apply' && secrets.UHOST_SSH_PRIVATE_KEY != ''
+    needs: plan
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_VAR_ssh_private_key: ${{ secrets.UHOST_SSH_PRIVATE_KEY }}
+      TF_VAR_enable_deploy: "true"
+      UCLOUD_PUBLIC_KEY: ${{ secrets.SCLOUD_PUBLIC_KEY }}
+      UCLOUD_PRIVATE_KEY: ${{ secrets.SCLOUD_PRIVATE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.5"
+      - run: terraform init -backend=false
+      - run: terraform apply -input=false -auto-approve -lock=false
