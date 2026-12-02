@@ -1,0 +1,4 @@
+# Do not put secrets in a tracked tfvars file. In GitHub Actions, use repository secrets.
+project_id         = "org-REPLACE_ME"
+ssh_private_key    = "REPLACE_WITH_DEPLOY_KEY"
+enable_deploy      = false
