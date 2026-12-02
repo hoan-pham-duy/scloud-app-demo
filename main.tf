@@ -25,9 +25,16 @@ resource "terraform_data" "deploy_terraform_project" {
     private_key = var.ssh_private_key
   }
 
+  provisioner "remote-exec" {
+    inline = [
+      "rm -rf /tmp/terraform-project-app",
+      "mkdir -p /tmp/terraform-project-app",
+    ]
+  }
+
   provisioner "file" {
     source      = "${path.module}/app/"
-    destination = "/tmp/terraform-project-app"
+    destination = "/tmp/terraform-project-app/"
   }
 
   provisioner "file" {
