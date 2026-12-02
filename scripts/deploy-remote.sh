@@ -34,4 +34,15 @@ fi
 
 nginx -t
 systemctl reload nginx
-curl --fail --silent --show-error http://127.0.0.1:8001/ >/dev/null
+
+# Gunicorn may still be accepting its first connection just after the container
+# enters Running. Retry the local health check before reporting deployment failure.
+for attempt in {1..10}; do
+  if curl --fail --silent --show-error http://127.0.0.1:8001/ >/dev/null; then
+    exit 0
+  fi
+  sleep 2
+done
+
+echo "terraform-project health check did not become ready" >&2
+exit 1
