@@ -4,7 +4,6 @@ app = Flask(__name__)
 
 
 @app.get("/")
-@app.get("")
 def home():
     return {
         "service": "terraform-project",
