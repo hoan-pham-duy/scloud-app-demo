@@ -35,7 +35,7 @@ jobs:
 
   apply:
     name: Deploy /terraform-project
-    if: github.event_name == 'workflow_dispatch' && inputs.apply == 'apply' && secrets.UHOST_SSH_PRIVATE_KEY != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.apply == 'apply'
     needs: plan
     runs-on: ubuntu-latest
     environment: production
