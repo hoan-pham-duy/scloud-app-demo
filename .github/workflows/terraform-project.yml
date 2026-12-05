@@ -20,9 +20,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       TF_IN_AUTOMATION: "true"
-      TF_VAR_ssh_private_key: ${{ secrets.UHOST_SSH_PRIVATE_KEY }}
-      UCLOUD_PUBLIC_KEY: ${{ secrets.SCLOUD_PUBLIC_KEY }}
-      UCLOUD_PRIVATE_KEY: ${{ secrets.SCLOUD_PRIVATE_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
@@ -31,14 +28,22 @@ jobs:
       - run: terraform fmt -check -recursive
       - run: terraform init -backend=false
       - run: terraform validate
-      - run: terraform plan -input=false -lock=false
+      - name: Check SCloud infrastructure with Terraform plan
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          TF_VAR_ssh_private_key: "unused-for-plan"
+          UCLOUD_PUBLIC_KEY: ${{ secrets.SCLOUD_PUBLIC_KEY }}
+          UCLOUD_PRIVATE_KEY: ${{ secrets.SCLOUD_PRIVATE_KEY }}
+        run: terraform plan -input=false -lock=false
 
   apply:
     name: Deploy UHost to US3 upload demo
-    if: github.event_name == 'workflow_dispatch' && inputs.apply == 'apply'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.apply == 'apply'
     needs: plan
     runs-on: ubuntu-latest
     environment: production
+    concurrency:
+      group: scloud-uhost-deploy
     env:
       TF_IN_AUTOMATION: "true"
       TF_VAR_ssh_private_key: ${{ secrets.UHOST_SSH_PRIVATE_KEY }}
@@ -50,6 +55,7 @@ jobs:
       US3_BUCKET: ${{ secrets.US3_BUCKET }}
       US3_ACCESS_KEY: ${{ secrets.US3_ACCESS_KEY }}
       US3_SECRET_KEY: ${{ secrets.US3_SECRET_KEY }}
+      UPLOAD_PASSWORD: ${{ secrets.UPLOAD_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
@@ -58,6 +64,13 @@ jobs:
       - name: Create US3 runtime configuration
         working-directory: app
         run: |
+          for name in US3_ENDPOINT US3_REGION US3_BUCKET US3_ACCESS_KEY US3_SECRET_KEY UPLOAD_PASSWORD; do
+            if [[ -z "${!name}" || "${!name}" == *$'\n'* || "${!name}" == *$'\r'* ]]; then
+              echo "::error::Missing or invalid configuration: $name"
+              exit 1
+            fi
+          done
+          [[ "$US3_ENDPOINT" == https://* ]] || { echo "::error::US3_ENDPOINT must use HTTPS"; exit 1; }
           umask 077
           {
             printf 'US3_ENDPOINT=%s\n' "$US3_ENDPOINT"
@@ -65,7 +78,7 @@ jobs:
             printf 'US3_BUCKET=%s\n' "$US3_BUCKET"
             printf 'US3_ACCESS_KEY=%s\n' "$US3_ACCESS_KEY"
             printf 'US3_SECRET_KEY=%s\n' "$US3_SECRET_KEY"
-            printf 'MAX_UPLOAD_BYTES=33554432\n'
+            printf 'UPLOAD_PASSWORD=%s\n' "$UPLOAD_PASSWORD"
           } > .env
       - run: terraform init -backend=false
       - run: terraform apply -input=false -auto-approve -lock=false

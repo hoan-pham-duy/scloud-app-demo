@@ -27,6 +27,7 @@ Add these repository or `production` environment secrets:
 | `US3_BUCKET` | Existing private US3 bucket name |
 | `US3_ACCESS_KEY` | Scoped US3 Token access key for this bucket |
 | `US3_SECRET_KEY` | Scoped US3 Token secret key for this bucket |
+| `UPLOAD_PASSWORD` | Strong random password for the HTTPS demo (username `demo`) |
 
 The provider is configured for `https://api.scloudsg.com`, region `vn-sng`, and
 zone `vn-sng-01`. Confirm these values against the SCloud console before the
@@ -34,7 +35,7 @@ first deployment.
 
 ## GitHub Actions behavior
 
-- Pull requests and pushes to `main`: format, initialize, validate, and plan.
+- Pull requests: format, initialize and validate. Pushes to `main` also run an authenticated SCloud plan.
 - Deployment: **Actions → Terraform — SCloud terraform-project → Run workflow**,
   then enter exactly `apply`. The `production` environment provides an approval
   gate if you configure reviewers in GitHub.
@@ -44,11 +45,13 @@ encrypted remote backend before managing long-lived production infrastructure.
 
 ## US3 security and limits
 
+- Deployment requires Docker Compose 2.30 or newer on UHost.
+
 - Create the bucket and a **scoped Token** in US3 Console before deploying.
   Do not inject the SCloud account API key into the application container.
 - Keep the bucket private. The application generates download links that expire
   after ten minutes.
-- The demo limits HTTP uploads to 32 MiB. For larger files, use browser-to-US3
+- The demo limits the multipart HTTP request to 32 MiB, including form overhead. For larger files, use browser-to-US3
   multipart uploads with a narrowly scoped pre-signed policy.
 - US3 uses S3 Signature V4 and path-style access. Take the exact endpoint from
   the US3 console instead of guessing an endpoint.

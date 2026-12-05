@@ -28,7 +28,7 @@ resource "terraform_data" "deploy_terraform_project" {
   provisioner "remote-exec" {
     inline = [
       "rm -rf /tmp/terraform-project-app",
-      "mkdir -p /tmp/terraform-project-app",
+      "mkdir -m 0700 /tmp/terraform-project-app",
     ]
   }
 

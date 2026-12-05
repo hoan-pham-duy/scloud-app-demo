@@ -1,13 +1,23 @@
 import os
 import uuid
+from hmac import compare_digest
+from secrets import token_hex
+from urllib.parse import urlsplit
 
 import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
-from flask import Flask, abort, redirect, render_template_string, request, url_for
+from flask import Flask, Response, abort, redirect, render_template_string, request, session, url_for
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.utils import secure_filename
 
 app = Flask(__name__)
+app.wsgi_app = ProxyFix(app.wsgi_app, x_prefix=1)
+app.config.update(
+    SECRET_KEY=os.getenv("UPLOAD_PASSWORD"),
+    SESSION_COOKIE_SECURE=True,
+    SESSION_COOKIE_SAMESITE="Strict",
+)
 app.config["MAX_CONTENT_LENGTH"] = int(os.getenv("MAX_UPLOAD_BYTES", 32 * 1024 * 1024))
 
 
@@ -21,18 +31,46 @@ def config(name: str) -> str:
 def us3_client():
     # US3 implements the S3 API with Signature V4. Path-style addressing avoids
     # guessing the bucket virtual-host domain for a SCloud region.
+    endpoint = config("US3_ENDPOINT")
+    if urlsplit(endpoint).scheme != "https":
+        raise RuntimeError("US3 requires an HTTPS endpoint")
     return boto3.client(
         "s3",
-        endpoint_url=config("US3_ENDPOINT"),
+        endpoint_url=endpoint,
         aws_access_key_id=config("US3_ACCESS_KEY"),
         aws_secret_access_key=config("US3_SECRET_KEY"),
         region_name=config("US3_REGION"),
-        config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+        config=Config(
+            signature_version="s3v4",
+            s3={"addressing_style": "path"},
+            request_checksum_calculation="when_required",
+            connect_timeout=5,
+            read_timeout=15,
+        ),
     )
 
 
 def bucket() -> str:
     return config("US3_BUCKET")
+
+
+@app.before_request
+def require_demo_login():
+    password = app.secret_key
+    if not password:
+        abort(503, "Upload demo is not configured.")
+    auth = request.authorization
+    if (
+        not auth or auth.type != "basic" or auth.username != "demo"
+        or not compare_digest((auth.password or "").encode(), password.encode())
+    ):
+        return Response("Login required.\n", 401, {"WWW-Authenticate": 'Basic realm="US3 demo"'})
+
+
+@app.after_request
+def prevent_caching(response):
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 PAGE = """
@@ -42,6 +80,7 @@ PAGE = """
 <h1>UHost → US3 upload demo</h1>
 <p class=note>Files are uploaded by the Flask backend on UHost to a private US3 bucket.</p>
 <form method=post action="{{ url_for('upload') }}" enctype=multipart/form-data>
+  <input type=hidden name=csrf_token value="{{ csrf_token }}">
   <input required name=file type=file>
   <button type=submit>Upload to US3</button>
 </form>
@@ -57,6 +96,8 @@ PAGE = """
 
 @app.get("/")
 def home():
+    if "csrf_token" not in session:
+        session["csrf_token"] = token_hex(32)
     try:
         response = us3_client().list_objects_v2(Bucket=bucket(), Prefix="uploads/", MaxKeys=20)
         objects = [
@@ -67,13 +108,18 @@ def home():
             }
             for item in response.get("Contents", [])
         ]
-        return render_template_string(PAGE, objects=objects, message=request.args.get("message"))
-    except (RuntimeError, BotoCoreError, ClientError) as error:
-        return render_template_string(PAGE, objects=[], message=f"US3 is not ready: {error}"), 503
+        return render_template_string(
+            PAGE, objects=objects, message=request.args.get("message"), csrf_token=session["csrf_token"]
+        )
+    except (RuntimeError, BotoCoreError, ClientError):
+        abort(503, "US3 is currently unavailable.")
 
 
 @app.post("/upload")
 def upload():
+    token = session.get("csrf_token")
+    if not token or not compare_digest(token.encode(), request.form.get("csrf_token", "").encode()):
+        abort(403, "Reload the upload form and try again.")
     uploaded = request.files.get("file")
     if not uploaded or not uploaded.filename:
         abort(400, "Choose a file before uploading.")
@@ -84,14 +130,12 @@ def upload():
 
     key = f"uploads/{uuid.uuid4()}-{filename}"
     try:
-        us3_client().upload_fileobj(
-            uploaded.stream,
-            bucket(),
-            key,
-            ExtraArgs={"ContentType": uploaded.mimetype or "application/octet-stream"},
+        us3_client().put_object(
+            Bucket=bucket(), Key=key, Body=uploaded.stream,
+            ContentType="application/octet-stream", ContentDisposition="attachment",
         )
-    except (RuntimeError, BotoCoreError, ClientError) as error:
-        abort(502, f"US3 upload failed: {error}")
+    except (RuntimeError, BotoCoreError, ClientError):
+        abort(502, "US3 upload failed.")
 
     return redirect(url_for("home", message=f"Uploaded {filename} to US3."))
 
@@ -106,6 +150,6 @@ def download(key: str):
             Params={"Bucket": bucket(), "Key": key},
             ExpiresIn=600,
         )
-    except (RuntimeError, BotoCoreError, ClientError) as error:
-        abort(502, f"US3 download link failed: {error}")
+    except (RuntimeError, BotoCoreError, ClientError):
+        abort(502, "US3 download link failed.")
     return redirect(url)
