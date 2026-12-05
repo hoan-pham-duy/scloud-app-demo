@@ -1,7 +1,8 @@
-# Terraform deployment: `scloud.lighthappy.org/terraform-project`
+# Terraform deployment: UHost to US3 upload demo
 
-This project deploys a second Flask container to the existing SCloud UHost and
-exposes it at:
+This project deploys a Flask upload application to the existing SCloud UHost.
+Users upload a file to Flask; Flask stores it in a **private US3 bucket** via
+the S3-compatible API. The application is exposed at:
 
 `https://scloud.lighthappy.org/terraform-project/`
 
@@ -21,6 +22,11 @@ Add these repository or `production` environment secrets:
 | `SCLOUD_PRIVATE_KEY` | SCloud API private key |
 | `SCLOUD_PROJECT_ID` | SCloud project ID (optional here; default is `org-fsh1os`) |
 | `UHOST_SSH_PRIVATE_KEY` | SSH private key for the `ubuntu` user on the UHost |
+| `US3_ENDPOINT` | S3 endpoint shown by US3 Console for the selected region |
+| `US3_REGION` | US3 region, e.g. `vn-sng` only when confirmed by Console |
+| `US3_BUCKET` | Existing private US3 bucket name |
+| `US3_ACCESS_KEY` | Scoped US3 Token access key for this bucket |
+| `US3_SECRET_KEY` | Scoped US3 Token secret key for this bucket |
 
 The provider is configured for `https://api.scloudsg.com`, region `vn-sng`, and
 zone `vn-sng-01`. Confirm these values against the SCloud console before the
@@ -35,6 +41,17 @@ first deployment.
 
 The workflow intentionally has no remote Terraform state backend. Add an
 encrypted remote backend before managing long-lived production infrastructure.
+
+## US3 security and limits
+
+- Create the bucket and a **scoped Token** in US3 Console before deploying.
+  Do not inject the SCloud account API key into the application container.
+- Keep the bucket private. The application generates download links that expire
+  after ten minutes.
+- The demo limits HTTP uploads to 32 MiB. For larger files, use browser-to-US3
+  multipart uploads with a narrowly scoped pre-signed policy.
+- US3 uses S3 Signature V4 and path-style access. Take the exact endpoint from
+  the US3 console instead of guessing an endpoint.
 
 ## Local check
 
